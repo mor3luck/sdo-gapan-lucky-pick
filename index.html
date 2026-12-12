@@ -1311,8 +1311,45 @@ class AudioManager {
     osc.stop(time + 0.085);
     this.activeNodes.push(osc);
   }
-  playDrumroll(durationInSeconds) {
+  playTimpani(time, volume) {
+    if (this.isMuted || !this.ctx || !this.masterGain) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(98, time);
+    osc.frequency.exponentialRampToValueAtTime(44, time + 0.24);
+    gain.gain.setValueAtTime(volume, time);
+    gain.gain.exponentialRampToValueAtTime(0.008, time + 0.26);
+    osc.connect(gain).connect(this.masterGain);
+    osc.start(time);
+    osc.stop(time + 0.27);
+    this.activeNodes.push(osc);
+  }
+  playCymbalHit(time, volume) {
+    if (this.isMuted || !this.ctx || !this.masterGain) return;
+    const dur = 0.65;
+    const bufferSize = Math.floor(this.ctx.sampleRate * dur);
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.8);
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 3400;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(volume, time);
+    gain.gain.exponentialRampToValueAtTime(0.006, time + dur);
+    noise.connect(hp).connect(gain).connect(this.masterGain);
+    noise.start(time);
+    noise.stop(time + dur);
+    this.activeNodes.push(noise);
+  }
+  playDrumroll(durationInSeconds, mode = 'normal') {
     if (this.isMuted) return;
+    const isIntense = mode === 'intense';
     const safeDuration = Number.isFinite(durationInSeconds) && durationInSeconds > 0 ? durationInSeconds : DEFAULT_SPIN_DURATION;
     try {
       this.stopSynthNodes();
@@ -1320,23 +1357,52 @@ class AudioManager {
       const startTime = this.ctx.currentTime;
       const endTime = startTime + safeDuration;
       let currentTime = startTime;
-      let interval = 0.2;
-      const minInterval = 0.026;
-      let volume = 0.1;
-      while (currentTime < endTime) {
-        this.playSnare(currentTime, volume);
-        const progress = (currentTime - startTime) / safeDuration;
-        interval = 0.2 - 0.174 * Math.pow(progress, 2);
-        if (interval < minInterval) interval = minInterval;
-        volume = 0.1 + 0.72 * progress;
-        currentTime += interval;
+      if (isIntense) {
+        // Dramatic, longer ceremonial drumroll: tight accelerating snare roll + deep timpani pulse + final climax hit
+        let interval = 0.24;
+        const minInterval = 0.021;
+        let volume = 0.12;
+        while (currentTime < endTime) {
+          this.playSnare(currentTime, volume);
+          const progress = Math.min(1, (currentTime - startTime) / safeDuration);
+          interval = 0.24 - 0.219 * Math.pow(progress, 1.75);
+          if (interval < minInterval) interval = minInterval;
+          volume = 0.12 + 0.82 * Math.pow(progress, 1.15);
+          currentTime += interval;
+        }
+        // Underlying ceremonial timpani heartbeat building tension
+        let bassTime = startTime;
+        while (bassTime < endTime - 0.15) {
+          const bp = Math.min(1, (bassTime - startTime) / safeDuration);
+          this.playTimpani(bassTime, 0.26 + 0.34 * bp);
+          bassTime += Math.max(0.16, 0.58 - 0.42 * bp);
+        }
+        // Crisp snare + cymbal accent right as the reels lock
+        this.playSnare(endTime, 0.95);
+        this.playTimpani(endTime, 0.65);
+        this.playCymbalHit(endTime, 0.34);
+      } else {
+        // Normal mode: clean upbeat accelerating snare drumroll
+        let interval = 0.2;
+        const minInterval = 0.028;
+        let volume = 0.1;
+        while (currentTime < endTime) {
+          this.playSnare(currentTime, volume);
+          const progress = Math.min(1, (currentTime - startTime) / safeDuration);
+          interval = 0.2 - 0.172 * Math.pow(progress, 2);
+          if (interval < minInterval) interval = minInterval;
+          volume = 0.1 + 0.68 * progress;
+          currentTime += interval;
+        }
+        this.playSnare(endTime, 0.78);
       }
     } catch (err) {
       console.warn('Drumroll synthesis skipped:', err);
     }
   }
-  playWinSynth() {
+  playWinSynth(mode = 'normal') {
     if (this.isMuted) return;
+    const isIntense = mode === 'intense';
     try {
       this.stopCustomSpin();
       this.stopCustomWin();
@@ -1344,29 +1410,36 @@ class AudioManager {
       this.ensureContext();
       const now = this.ctx.currentTime;
 
-      // Celebratory bright brass/chord fanfare
-      [523.25, 659.25, 783.99, 1046.50].forEach((freq, idx) => {
+      // Celebratory brass/chord fanfare (richer multi-octave grand fanfare for Intense mode)
+      const notes = isIntense ? [261.63, 392.00, 523.25, 659.25, 783.99, 1046.50] : [523.25, 659.25, 783.99, 1046.50];
+      const decaySec = isIntense ? 2.85 : 2.0;
+      notes.forEach((freq, idx) => {
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
-        osc.type = 'triangle';
+        osc.type = isIntense && idx < 2 ? 'sawtooth' : 'triangle';
         osc.frequency.value = freq;
+        const noteStart = now + idx * (isIntense ? 0.055 : 0.04);
+        const peakVol = isIntense ? idx < 2 ? 0.14 : 0.24 : 0.22;
         gain.gain.setValueAtTime(0, now);
-        gain.gain.linearRampToValueAtTime(0.24, now + 0.05 + idx * 0.055);
-        gain.gain.exponentialRampToValueAtTime(0.008, now + 2.0);
+        gain.gain.linearRampToValueAtTime(peakVol, noteStart + 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.008, now + decaySec);
         osc.connect(gain).connect(this.masterGain);
-        osc.start(now + idx * 0.04);
-        osc.stop(now + 2.05);
+        osc.start(noteStart);
+        osc.stop(now + decaySec + 0.08);
         this.activeNodes.push(osc);
       });
+      if (isIntense) {
+        this.playCymbalHit(now + 0.12, 0.36);
+      }
 
       // Synthesized applause shimmer
-      const clapDuration = 1.65;
+      const clapDuration = isIntense ? 2.5 : 1.65;
       const bufferSize = Math.floor(this.ctx.sampleRate * clapDuration);
       const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
       const data = buffer.getChannelData(0);
       for (let i = 0; i < bufferSize; i++) {
         const env = Math.sin(i / bufferSize * Math.PI);
-        data[i] = (Math.random() * 2 - 1) * env * 0.34;
+        data[i] = (Math.random() * 2 - 1) * env * (isIntense ? 0.42 : 0.34);
       }
       const noise = this.ctx.createBufferSource();
       noise.buffer = buffer;
@@ -1374,7 +1447,7 @@ class AudioManager {
       band.type = 'bandpass';
       band.frequency.value = 1250;
       const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.setValueAtTime(isIntense ? 0.28 : 0.22, now);
       gain.gain.exponentialRampToValueAtTime(0.01, now + clapDuration);
       noise.connect(band).connect(gain).connect(this.masterGain);
       noise.start(now);
@@ -1693,7 +1766,8 @@ function WinnerCelebrationModal({
   winners,
   displayDetails,
   logoSrc,
-  onClose
+  onClose,
+  hideCloseButton = false
 }) {
   useEffect(() => {
     if (!isOpen || typeof confetti !== 'function') return;
@@ -1814,7 +1888,7 @@ function WinnerCelebrationModal({
     className: `font-bold text-sdoGoldBright truncate max-w-full ${showPos && w.position ? '' : 'mt-1'} ${subSize}`
   }, w.office), count <= 15 && w.group && /*#__PURE__*/React.createElement("span", {
     className: "mt-1.5 px-2.5 py-0.5 rounded-full bg-sdoRed/20 border border-sdoRed/50 text-[10px] font-bold text-red-200"
-  }, w.group))))), /*#__PURE__*/React.createElement("div", {
+  }, w.group))))), !hideCloseButton && /*#__PURE__*/React.createElement("div", {
     className: "shrink-0 mt-4 sm:mt-5"
   }, /*#__PURE__*/React.createElement("button", {
     onClick: onClose,
@@ -1865,7 +1939,209 @@ function ConfirmModal({
 }
 
 // =========================================================================
-// MAIN APPLICATION COMPONENT
+// COMPONENT: EXTERNAL DISPLAY / PROJECTOR AUDIENCE STAGE (?stage=1)
+// =========================================================================
+function ExternalStageApp() {
+  const [stageData, setStageData] = useState({
+    isSpinning: false,
+    spinId: 0,
+    spinDurationMs: DEFAULT_SPIN_DURATION * 1000,
+    reelCount: 1,
+    activeGroup: CONSOLIDATED_GROUP,
+    isConsolidatedView: true,
+    currentCategory: DEFAULT_CATEGORIES[0],
+    displayedReels: [],
+    targetWinners: [],
+    samplePool: [],
+    activePoolCount: 0,
+    displayDetails: 'both',
+    celebrationState: {
+      isOpen: false,
+      title: '',
+      winners: []
+    },
+    bgBlur: true,
+    effectiveLogo: DEFAULT_SDO_LOGO,
+    customBgImage: null,
+    connected: false
+  });
+  const [isStageFs, setIsStageFs] = useState(false);
+  useEffect(() => {
+    document.title = 'SDO Gapan City ASCEND — Stage Display';
+    const applySync = payload => {
+      if (!payload || payload.type !== 'SDO_STAGE_SYNC') return;
+      setStageData(prev => ({
+        ...prev,
+        ...payload.state,
+        connected: true
+      }));
+    };
+    const onMessage = evt => applySync(evt.data);
+    window.addEventListener('message', onMessage);
+    let bc = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('sdo_gapan_lucky_pick_stage_v1');
+        bc.onmessage = evt => applySync(evt.data);
+        bc.postMessage({
+          type: 'SDO_STAGE_READY'
+        });
+      }
+    } catch (_) {}
+
+    // Notify operator window directly (works 100% on file:// and https://)
+    try {
+      window.opener?.postMessage({
+        type: 'SDO_STAGE_READY'
+      }, '*');
+    } catch (_) {}
+    const onFs = () => setIsStageFs(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      document.removeEventListener('fullscreenchange', onFs);
+      if (bc) bc.close();
+    };
+  }, []);
+  const handleStageFullscreen = () => {
+    try {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    } catch (_) {}
+  };
+  const {
+    isSpinning,
+    spinId,
+    spinDurationMs,
+    reelCount,
+    activeGroup,
+    isConsolidatedView,
+    currentCategory,
+    displayedReels,
+    targetWinners,
+    samplePool,
+    activePoolCount,
+    displayDetails,
+    celebrationState,
+    bgBlur,
+    effectiveLogo,
+    customBgImage
+  } = stageData;
+  return /*#__PURE__*/React.createElement("div", {
+    className: "relative w-full h-full flex flex-col overflow-hidden sdo-ceremonial-bg"
+  }, customBgImage && /*#__PURE__*/React.createElement("div", {
+    className: "fixed inset-0 z-0 pointer-events-none overflow-hidden"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: `w-full h-full bg-stretch transition-all duration-300 ${bgBlur ? 'blur-md scale-105' : ''}`,
+    style: {
+      backgroundImage: `url(${customBgImage})`
+    }
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "absolute inset-0 bg-[#061b52]/70"
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "relative z-20 w-full h-1.5 sdo-ribbon shrink-0"
+  }), /*#__PURE__*/React.createElement("header", {
+    className: "relative z-10 shrink-0 px-6 py-3 bg-gradient-to-r from-[#071a4a]/95 via-[#09205b]/95 to-[#07173e]/95 border-b border-sdoGold/45 shadow-sdo-blue flex items-center justify-between gap-4"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center gap-3.5 min-w-0"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 border-sdoGold bg-white p-0.5 shadow-sdo-gold shrink-0 overflow-hidden"
+  }, /*#__PURE__*/React.createElement("img", {
+    src: effectiveLogo || DEFAULT_SDO_LOGO,
+    alt: "SDO Gapan City Seal",
+    className: "w-full h-full object-contain rounded-full"
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "min-w-0"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center gap-2.5 flex-wrap"
+  }, /*#__PURE__*/React.createElement("h1", {
+    className: "text-xl sm:text-3xl font-black tracking-tight text-sdoGoldBright drop-shadow"
+  }, "SDO Gapan City"), /*#__PURE__*/React.createElement("span", {
+    className: "px-3 py-0.5 rounded-full bg-gradient-to-r from-sdoBlue via-blue-700 to-sdoRed border border-sdoGold/60 text-xs sm:text-sm font-black uppercase tracking-wider text-white shadow"
+  }, "ASCEND")), /*#__PURE__*/React.createElement("p", {
+    className: "text-xs sm:text-sm font-semibold text-blue-200/90 tracking-wide"
+  }, "Department of Education \u2022 Region III \u2022 Official Grand Lucky Pick"))), /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center gap-3 shrink-0"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "hidden md:flex flex-col items-end text-right"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "text-[10px] font-extrabold uppercase tracking-widest text-blue-200/80"
+  }, "Award Category"), /*#__PURE__*/React.createElement("span", {
+    className: "px-4 py-1 rounded-full bg-sdoGold text-slate-950 text-sm sm:text-base font-black uppercase tracking-wide shadow-sdo-gold max-w-[360px] truncate"
+  }, currentCategory?.name || 'Official Lucky Pick')), !isStageFs && /*#__PURE__*/React.createElement("button", {
+    onClick: handleStageFullscreen,
+    className: "px-4 py-2.5 rounded-xl bg-sdoGold hover:bg-sdoGoldBright text-slate-950 font-black text-xs uppercase tracking-wider shadow-sdo-gold flex items-center gap-2 cursor-pointer transition-all"
+  }, /*#__PURE__*/React.createElement(FaIcon, {
+    className: "fas fa-expand"
+  }), /*#__PURE__*/React.createElement("span", null, "Go Fullscreen")))), /*#__PURE__*/React.createElement("main", {
+    className: "relative z-10 flex-1 min-h-0 p-4 sm:p-6 flex flex-col overflow-hidden"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "relative flex-1 min-h-0 rounded-3xl bg-gradient-to-b from-sdoRoyal/90 via-sdoNavy/92 to-[#05102b]/95 backdrop-blur-md border-2 border-sdoGold/80 shadow-sdo-gold flex flex-col overflow-hidden"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "w-full h-1.5 sdo-ribbon shrink-0"
+  }), /*#__PURE__*/React.createElement("img", {
+    src: effectiveLogo || DEFAULT_SDO_LOGO,
+    alt: "",
+    "aria-hidden": "true",
+    className: "pointer-events-none select-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-80 sm:w-96 h-80 sm:h-96 object-contain opacity-[0.045] z-0"
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "relative z-10 flex-1 min-h-0 p-4 sm:p-5 flex flex-col overflow-hidden"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "shrink-0 flex items-center justify-between mb-3 px-2"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center gap-2"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: `w-3 h-3 rounded-full bg-sdoRed ${isSpinning ? 'animate-ping' : ''}`
+  }), /*#__PURE__*/React.createElement("span", {
+    className: `w-3 h-3 rounded-full bg-sdoGold ${isSpinning ? 'animate-pulse' : ''}`
+  }), /*#__PURE__*/React.createElement("span", {
+    className: "w-3 h-3 rounded-full bg-sdoBlue ring-1 ring-blue-300/60"
+  })), /*#__PURE__*/React.createElement("span", {
+    className: `px-4 py-1 rounded-full border text-xs sm:text-sm font-black uppercase tracking-wider ${isConsolidatedView ? 'bg-emerald-950/85 border-emerald-400/60 text-emerald-300' : 'bg-sdoBlue/85 border-sdoGold/55 text-sdoGoldBright'}`
+  }, isConsolidatedView ? 'Consolidated Pool (All Lists)' : activeGroup), /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center gap-2"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "w-3 h-3 rounded-full bg-sdoBlue ring-1 ring-blue-300/60"
+  }), /*#__PURE__*/React.createElement("span", {
+    className: `w-3 h-3 rounded-full bg-sdoGold ${isSpinning ? 'animate-pulse' : ''}`
+  }), /*#__PURE__*/React.createElement("span", {
+    className: `w-3 h-3 rounded-full bg-sdoRed ${isSpinning ? 'animate-ping' : ''}`
+  }))), /*#__PURE__*/React.createElement("div", {
+    className: "flex-1 min-h-0 w-full flex flex-row flex-nowrap gap-3 overflow-hidden"
+  }, Array.from({
+    length: reelCount
+  }).map((_, idx) => /*#__PURE__*/React.createElement(SlotReel, {
+    key: `stage-${activeGroup}-${reelCount}-${idx}`,
+    reelIndex: idx,
+    totalReels: reelCount,
+    activePool: samplePool,
+    displayedParticipant: displayedReels[idx] || null,
+    targetWinner: targetWinners[idx] || null,
+    spinId: spinId,
+    spinDurationMs: spinDurationMs,
+    displayDetails: displayDetails,
+    isSpinning: isSpinning
+  }))), /*#__PURE__*/React.createElement("div", {
+    className: "shrink-0 mt-3 px-2 flex items-center justify-between text-xs sm:text-sm font-bold text-white/90"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "text-sdoGoldBright"
+  }, isSpinning ? 'Drawing Official Lucky Pick...' : 'SDO Gapan City • Ready for Draw'), /*#__PURE__*/React.createElement("span", null, "Active Pool: ", /*#__PURE__*/React.createElement("strong", {
+    className: "text-sdoGoldBright text-base"
+  }, Number(activePoolCount || 0).toLocaleString())))))), /*#__PURE__*/React.createElement(WinnerCelebrationModal, {
+    isOpen: celebrationState.isOpen,
+    title: celebrationState.title,
+    winners: celebrationState.winners,
+    displayDetails: displayDetails,
+    logoSrc: effectiveLogo || DEFAULT_SDO_LOGO,
+    hideCloseButton: true
+  }));
+}
+
+// =========================================================================
+// MAIN APPLICATION COMPONENT (OPERATOR & SINGLE-SCREEN SLIDE SHOW)
 // =========================================================================
 function App() {
   // Persistent application state
@@ -1895,8 +2171,13 @@ function App() {
   const [rightTab, setRightTab] = useState('pool');
   const [winnerFilterCat, setWinnerFilterCat] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [poolSort, setPoolSort] = useState('default');
   const [visiblePoolCount, setVisiblePoolCount] = useState(POOL_PAGE_SIZE);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isSlideShow, setIsSlideShow] = useState(false);
+  const [showSlideMenu, setShowSlideMenu] = useState(false);
+  const [presentWinnersCat, setPresentWinnersCat] = useState('all');
+  const [isExternalStageOpen, setIsExternalStageOpen] = useState(false);
 
   // Forms & modal state
   const [newName, setNewName] = useState('');
@@ -1933,6 +2214,9 @@ function App() {
   const logoImageInputRef = useRef(null);
   const spinTimersRef = useRef([]);
   const toastTimerRef = useRef(null);
+  const stageWindowRef = useRef(null);
+  const stageChannelRef = useRef(null);
+  const stagePayloadRef = useRef(null);
 
   // Effective logo always falls back to the embedded Official SDO Gapan City Seal
   const effectiveLogo = customLogoImage || DEFAULT_SDO_LOGO;
@@ -1943,9 +2227,13 @@ function App() {
     if (isMuted) audioSystem.stopAll();
   }, [isMuted]);
 
-  // Fullscreen listener & Escape key to close non-critical modals
+  // Fullscreen listener & Escape key to close Slide Show / non-critical modals
   useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFsChange = () => {
+      const fs = Boolean(document.fullscreenElement);
+      setIsFullscreen(fs);
+      if (!fs) setIsSlideShow(false);
+    };
     const onKeyDown = e => {
       if (e.key === 'Escape') {
         if (confirmConfig.isOpen) {
@@ -1956,6 +2244,13 @@ function App() {
           setShowSettingsModal(false);
         } else if (showCategoriesModal) {
           setShowCategoriesModal(false);
+        } else if (showSlideMenu) {
+          setShowSlideMenu(false);
+        } else if (isSlideShow) {
+          setIsSlideShow(false);
+          if (document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
+          }
         }
       }
     };
@@ -1965,15 +2260,76 @@ function App() {
       document.removeEventListener('fullscreenchange', onFsChange);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [confirmConfig.isOpen, showSettingsModal, showCategoriesModal]);
-  const handleToggleFullscreen = () => {
+  }, [confirmConfig.isOpen, showSettingsModal, showCategoriesModal, showSlideMenu, isSlideShow]);
+  const handleStartThisScreenSlideShow = () => {
+    setShowSlideMenu(false);
+    setIsSlideShow(true);
     try {
       if (!document.fullscreenElement) {
         document.documentElement.requestFullscreen?.().catch(() => {});
-      } else {
+      }
+    } catch (_) {}
+  };
+  const handleExitSlideShow = () => {
+    setIsSlideShow(false);
+    try {
+      if (document.fullscreenElement) {
         document.exitFullscreen?.().catch(() => {});
       }
     } catch (_) {}
+  };
+  const handleCloseExternalStage = () => {
+    try {
+      if (stageWindowRef.current && !stageWindowRef.current.closed) {
+        stageWindowRef.current.close();
+      }
+    } catch (_) {}
+    stageWindowRef.current = null;
+    setIsExternalStageOpen(false);
+    setShowSlideMenu(false);
+  };
+  const handleLaunchExternalDisplay = async () => {
+    setShowSlideMenu(false);
+    try {
+      const stageUrl = new URL(window.location.href);
+      stageUrl.searchParams.set('stage', '1');
+
+      // Detect external display via Chrome/Edge Window Management API if available
+      let features = 'popup=yes,width=1280,height=720,left=80,top=60';
+      let foundExternal = false;
+      try {
+        if (typeof window.getScreenDetails === 'function') {
+          const details = await window.getScreenDetails();
+          const external = details.screens.find(s => !s.isPrimary) || details.screens[0];
+          if (external && !external.isPrimary) {
+            foundExternal = true;
+            features = `popup=yes,left=${external.availLeft},top=${external.availTop},width=${external.availWidth},height=${external.availHeight}`;
+          }
+        }
+      } catch (_) {}
+      const win = window.open(stageUrl.toString(), 'SDO_GAPAN_STAGE', features);
+      if (!win) {
+        showToast('Popup blocked! Allow popups for this page to open the External Display window.', 'error');
+        return;
+      }
+      stageWindowRef.current = win;
+      setIsExternalStageOpen(true);
+      win.focus();
+
+      // Push current stage state right away & again after load
+      setTimeout(() => {
+        if (stagePayloadRef.current && win && !win.closed) {
+          win.postMessage({
+            type: 'SDO_STAGE_SYNC',
+            state: stagePayloadRef.current
+          }, '*');
+        }
+      }, 350);
+      showToast(foundExternal ? 'Opened Audience Stage on your External Display! Click "Go Fullscreen" on the projector window.' : 'Opened Audience Stage Window! Drag it to your 2nd monitor/projector and click "Go Fullscreen".', 'success');
+    } catch (err) {
+      console.warn('External stage launch error:', err);
+      showToast('Could not open External Display window.', 'error');
+    }
   };
 
   // Load persisted IndexedDB media assets on mount
@@ -2079,6 +2435,28 @@ function App() {
   const currentCategory = useMemo(() => {
     return categories.find(c => c.id === currentCategoryId) || categories[0] || DEFAULT_CATEGORIES[0];
   }, [categories, currentCategoryId]);
+  const handlePresentWinners = () => {
+    if (isSpinning) return;
+    const list = presentWinnersCat === 'all' ? winners : winners.filter(w => w.categoryId === presentWinnersCat);
+    if (list.length === 0) {
+      showToast('No winners drawn yet for that category.', 'info');
+      return;
+    }
+    const label = presentWinnersCat === 'all' ? `ALL OFFICIAL WINNERS (${list.length})` : `${(categories.find(c => c.id === presentWinnersCat)?.name || 'WINNERS').toUpperCase()} (${list.length})`;
+    setShowSlideMenu(false);
+    setCelebrationState({
+      isOpen: true,
+      title: label,
+      winners: list
+    });
+  };
+
+  // Keep presentWinnersCat valid if categories change
+  useEffect(() => {
+    if (presentWinnersCat !== 'all' && !categories.some(c => c.id === presentWinnersCat)) {
+      setPresentWinnersCat('all');
+    }
+  }, [categories, presentWinnersCat]);
 
   // Keep winnerFilterCat valid if categories change
   useEffect(() => {
@@ -2087,17 +2465,40 @@ function App() {
     }
   }, [categories, winnerFilterCat]);
 
-  // Filtered pool for search (matches Name, Position, School/Office, or List Group)
+  // Filtered & optionally sorted pool for the sidebar display ONLY (reels always pick randomly from activePool!)
   const filteredPool = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return activePool;
-    return activePool.filter(p => p.name && p.name.toLowerCase().includes(q) || p.position && p.position.toLowerCase().includes(q) || p.office && p.office.toLowerCase().includes(q) || p.group && p.group.toLowerCase().includes(q));
-  }, [activePool, searchQuery]);
+    let list = !q ? activePool : activePool.filter(p => p.name && p.name.toLowerCase().includes(q) || p.position && p.position.toLowerCase().includes(q) || p.office && p.office.toLowerCase().includes(q) || p.group && p.group.toLowerCase().includes(q));
+    if (poolSort === 'default') return list;
+    const sorted = list.slice();
+    if (poolSort === 'name-asc') {
+      sorted.sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, {
+        sensitivity: 'base'
+      }));
+    } else if (poolSort === 'name-desc') {
+      sorted.sort((a, b) => (b.name || '').localeCompare(a.name || '', undefined, {
+        sensitivity: 'base'
+      }));
+    } else if (poolSort === 'school-asc') {
+      sorted.sort((a, b) => (a.office || '').localeCompare(b.office || '', undefined, {
+        sensitivity: 'base'
+      }) || (a.name || '').localeCompare(b.name || '', undefined, {
+        sensitivity: 'base'
+      }));
+    } else if (poolSort === 'position-asc') {
+      sorted.sort((a, b) => (a.position || '').localeCompare(b.position || '', undefined, {
+        sensitivity: 'base'
+      }) || (a.name || '').localeCompare(b.name || '', undefined, {
+        sensitivity: 'base'
+      }));
+    }
+    return sorted;
+  }, [activePool, searchQuery, poolSort]);
 
-  // Reset windowed page size when search or group changes
+  // Reset windowed page size when search, sort, or group changes
   useEffect(() => {
     setVisiblePoolCount(POOL_PAGE_SIZE);
-  }, [searchQuery, activeGroup]);
+  }, [searchQuery, poolSort, activeGroup]);
 
   // Filtered Winners Log by Category
   const filteredWinners = useMemo(() => {
@@ -2107,6 +2508,93 @@ function App() {
 
   // Number of simultaneous reels to display
   const reelCount = pickMode === 'single' ? 1 : Math.max(2, Math.min(5, Number(multiCount) || 3));
+
+  // Live Sync to External Stage Display Window (works on file:// via postMessage AND https:// via BroadcastChannel)
+  const stageSamplePool = useMemo(() => {
+    if (activePool.length <= 120) return activePool;
+    return pickUniqueRandomParticipants(activePool, 120);
+  }, [activePool]);
+  useEffect(() => {
+    const payload = {
+      isSpinning,
+      spinId,
+      spinDurationMs,
+      reelCount,
+      activeGroup,
+      isConsolidatedView,
+      currentCategory,
+      displayedReels,
+      targetWinners,
+      samplePool: stageSamplePool,
+      activePoolCount: activePool.length,
+      displayDetails,
+      celebrationState,
+      bgBlur,
+      effectiveLogo,
+      customBgImage
+    };
+    stagePayloadRef.current = payload;
+    try {
+      if (stageWindowRef.current && !stageWindowRef.current.closed) {
+        stageWindowRef.current.postMessage({
+          type: 'SDO_STAGE_SYNC',
+          state: payload
+        }, '*');
+      } else if (stageWindowRef.current && stageWindowRef.current.closed) {
+        stageWindowRef.current = null;
+        setIsExternalStageOpen(false);
+      }
+    } catch (_) {}
+    try {
+      stageChannelRef.current?.postMessage({
+        type: 'SDO_STAGE_SYNC',
+        state: payload
+      });
+    } catch (_) {}
+  }, [isSpinning, spinId, spinDurationMs, reelCount, activeGroup, isConsolidatedView, currentCategory, displayedReels, targetWinners, stageSamplePool, activePool.length, displayDetails, celebrationState, bgBlur, effectiveLogo, customBgImage]);
+
+  // Listen for Stage Window ready ping + track window closure
+  useEffect(() => {
+    const respondIfReady = (data, sourceWin) => {
+      if (!data || data.type !== 'SDO_STAGE_READY') return;
+      if (stagePayloadRef.current) {
+        try {
+          (sourceWin || stageWindowRef.current)?.postMessage({
+            type: 'SDO_STAGE_SYNC',
+            state: stagePayloadRef.current
+          }, '*');
+        } catch (_) {}
+        try {
+          stageChannelRef.current?.postMessage({
+            type: 'SDO_STAGE_SYNC',
+            state: stagePayloadRef.current
+          });
+        } catch (_) {}
+      }
+    };
+    const onMessage = evt => respondIfReady(evt.data, evt.source);
+    window.addEventListener('message', onMessage);
+    let bc = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('sdo_gapan_lucky_pick_stage_v1');
+        stageChannelRef.current = bc;
+        bc.onmessage = evt => respondIfReady(evt.data, null);
+      }
+    } catch (_) {}
+    const checkClosed = setInterval(() => {
+      if (stageWindowRef.current && stageWindowRef.current.closed) {
+        stageWindowRef.current = null;
+        setIsExternalStageOpen(false);
+      }
+    }, 1500);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      clearInterval(checkClosed);
+      if (bc) bc.close();
+      stageChannelRef.current = null;
+    };
+  }, []);
 
   // Synchronously refresh idle reels with strictly unique participants
   const refreshIdleReels = useCallback((sourcePool, count) => {
@@ -2210,15 +2698,20 @@ function App() {
 
     // Determine Spin Audio & Exact Synchronized Duration (with Infinity/NaN protection)
     const isIntense = currentCategory?.audioType === 'intense';
-    let effectiveDurationSec = Number.isFinite(Number(spinDuration)) && Number(spinDuration) >= 1.5 ? Number(spinDuration) : DEFAULT_SPIN_DURATION;
+    const baseDurationSec = Number.isFinite(Number(spinDuration)) && Number(spinDuration) >= 1.5 ? Number(spinDuration) : DEFAULT_SPIN_DURATION;
+    let effectiveDurationSec = baseDurationSec;
     if (isIntense && customSpinAudio?.dataUrl) {
       const rawDur = Number(customSpinAudio.duration);
-      const safeCustomDur = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : DEFAULT_SPIN_DURATION;
+      const safeCustomDur = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 8.5;
       // Reels halt 2 seconds before the custom intense MP3 ends
       effectiveDurationSec = Math.max(1.5, safeCustomDur - 2);
       audioSystem.playCustomSpin(customSpinAudio.dataUrl);
+    } else if (isIntense) {
+      // Built-in Intense Mode: automatically runs longer (+3.5s, min 8.5s) with grand suspense drumroll!
+      effectiveDurationSec = Math.max(8.5, baseDurationSec + 3.5);
+      audioSystem.playDrumroll(effectiveDurationSec, 'intense');
     } else {
-      audioSystem.playDrumroll(effectiveDurationSec);
+      audioSystem.playDrumroll(effectiveDurationSec, 'normal');
     }
     const durationMs = Math.round(effectiveDurationSec * 1000);
     setSpinDurationMs(durationMs);
@@ -2260,7 +2753,7 @@ function App() {
         if (isIntense && customWinAudio?.dataUrl) {
           audioSystem.playCustomWin(customWinAudio.dataUrl);
         } else {
-          audioSystem.playWinSynth();
+          audioSystem.playWinSynth(isIntense ? 'intense' : 'normal');
         }
         setCelebrationState({
           isOpen: true,
@@ -2689,7 +3182,9 @@ function App() {
         setBgBlur(true);
         setIsMuted(false);
         setWinnerFilterCat('all');
+        setPresentWinnersCat('all');
         setSearchQuery('');
+        setPoolSort('default');
         setVisiblePoolCount(POOL_PAGE_SIZE);
         setDisplayedReels([]);
         setTargetWinners([]);
@@ -2776,18 +3271,18 @@ function App() {
   })), /*#__PURE__*/React.createElement("div", {
     className: "relative z-20 w-full h-1 sdo-ribbon shrink-0"
   }), /*#__PURE__*/React.createElement("header", {
-    className: "relative z-10 shrink-0 px-3 sm:px-5 py-2.5 bg-gradient-to-r from-[#071a4a]/95 via-[#09205b]/95 to-[#07173e]/95 backdrop-blur-md border-b border-sdoGold/35 shadow-sdo-blue flex items-center justify-between gap-2"
+    className: "relative z-30 shrink-0 px-3 sm:px-5 py-2.5 bg-gradient-to-r from-[#071a4a]/95 via-[#09205b]/95 to-[#07173e]/95 backdrop-blur-md border-b border-sdoGold/35 shadow-sdo-blue flex items-center justify-between gap-2"
   }, /*#__PURE__*/React.createElement("div", {
     className: "flex items-center gap-3 min-w-0"
   }, /*#__PURE__*/React.createElement("div", {
-    onClick: () => !isSpinning && logoImageInputRef.current?.click(),
+    onClick: () => !isSpinning && !isSlideShow && logoImageInputRef.current?.click(),
     title: "Official SDO Gapan City Seal (Click to customize logo)",
     className: "relative w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-sdoGold bg-white p-0.5 shadow-sdo-gold flex items-center justify-center overflow-hidden shrink-0 cursor-pointer group"
   }, /*#__PURE__*/React.createElement("img", {
     src: effectiveLogo,
     alt: "Schools Division of Gapan City Seal",
     className: "w-full h-full object-contain rounded-full"
-  }), /*#__PURE__*/React.createElement("div", {
+  }), !isSlideShow && /*#__PURE__*/React.createElement("div", {
     className: "absolute inset-0 bg-sdoNavy/65 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-full"
   }, /*#__PURE__*/React.createElement(FaIcon, {
     className: "fas fa-camera text-xs text-sdoGoldBright"
@@ -2807,15 +3302,88 @@ function App() {
     className: "px-2.5 py-0.5 rounded-full bg-gradient-to-r from-sdoBlue via-blue-700 to-sdoRed border border-sdoGold/60 text-[10px] sm:text-xs font-black uppercase tracking-wider text-white shadow"
   }, "ASCEND")), /*#__PURE__*/React.createElement("p", {
     className: "text-[10px] sm:text-xs font-semibold text-blue-200/90 truncate tracking-wide"
-  }, "DepEd Region III \u2022 Official Grand Lucky Pick System"))), /*#__PURE__*/React.createElement("div", {
-    className: "flex items-center gap-1.5 sm:gap-2 shrink-0"
-  }, /*#__PURE__*/React.createElement("button", {
-    onClick: handleToggleFullscreen,
-    title: isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen Stage Mode',
-    className: "px-2.5 sm:px-3 py-2 rounded-xl bg-sdoNavy/90 hover:bg-sdoBlue/80 border border-blue-400/35 text-blue-100 text-xs font-bold transition-all cursor-pointer"
+  }, "DepEd Region III \u2022 Official Grand Lucky Pick System"))), isSlideShow ? /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center gap-2.5 shrink-0"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "hidden sm:inline-block px-3.5 py-1.5 rounded-full bg-sdoGold text-slate-950 text-xs sm:text-sm font-black uppercase tracking-wide shadow-sdo-gold max-w-[320px] truncate"
+  }, currentCategory?.name), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setIsMuted(m => !m),
+    title: isMuted ? 'Unmute Audio' : 'Mute Audio',
+    className: `px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${isMuted ? 'bg-sdoRed/25 border-sdoRed/70 text-red-200' : 'bg-sdoNavy/90 border-blue-400/35 text-sdoGoldBright hover:border-sdoGold'}`
   }, /*#__PURE__*/React.createElement(FaIcon, {
-    className: `fas ${isFullscreen ? 'fa-compress' : 'fa-expand'}`
+    className: `fas ${isMuted ? 'fa-volume-mute' : 'fa-volume-up'}`
   })), /*#__PURE__*/React.createElement("button", {
+    onClick: handleExitSlideShow,
+    className: "px-3.5 py-2 rounded-xl bg-sdoGold hover:bg-sdoGoldBright text-slate-950 text-xs font-black flex items-center gap-1.5 shadow transition-all cursor-pointer"
+  }, /*#__PURE__*/React.createElement(FaIcon, {
+    className: "fas fa-compress"
+  }), /*#__PURE__*/React.createElement("span", null, "Exit Present"))) : /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center gap-1.5 sm:gap-2 shrink-0"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "relative"
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: () => setShowSlideMenu(v => !v),
+    title: "Present Reel or Show Winners (This Screen or External Display)",
+    className: `px-2.5 sm:px-3.5 py-2 rounded-xl border text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer shadow ${isExternalStageOpen ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-300 text-white' : 'bg-sdoGold hover:bg-sdoGoldBright border-yellow-200 text-slate-950'}`
+  }, /*#__PURE__*/React.createElement(FaIcon, {
+    className: "fas fa-tv"
+  }), /*#__PURE__*/React.createElement("span", {
+    className: "hidden sm:inline"
+  }, isExternalStageOpen ? 'Presenting' : 'Present')), showSlideMenu && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    className: "fixed inset-0 z-40",
+    onClick: () => setShowSlideMenu(false)
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "absolute right-0 mt-2 w-80 rounded-2xl bg-[#07173e] border-2 border-sdoGold shadow-2xl p-2.5 z-50 space-y-2 animate-fade-in"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-sdoGoldBright"
+  }, "Present Reel Stage"), /*#__PURE__*/React.createElement("button", {
+    onClick: handleStartThisScreenSlideShow,
+    className: "w-full text-left px-3 py-2 rounded-xl bg-sdoRoyal hover:bg-sdoBlue border border-blue-400/35 text-white transition-all cursor-pointer flex items-start gap-2.5"
+  }, /*#__PURE__*/React.createElement(FaIcon, {
+    className: "fas fa-expand text-sdoGoldBright mt-0.5"
+  }), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    className: "text-xs font-extrabold"
+  }, "Present on This Screen"), /*#__PURE__*/React.createElement("div", {
+    className: "text-[10px] text-blue-200/80 leading-snug mt-0.5"
+  }, "Fullscreen clean reel stage on this display (Esc to exit)."))), /*#__PURE__*/React.createElement("button", {
+    onClick: handleLaunchExternalDisplay,
+    className: "w-full text-left px-3 py-2 rounded-xl bg-sdoGold hover:bg-sdoGoldBright text-slate-950 transition-all cursor-pointer flex items-start gap-2.5"
+  }, /*#__PURE__*/React.createElement(FaIcon, {
+    className: "fas fa-tv text-sdoNavy mt-0.5"
+  }), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    className: "text-xs font-black"
+  }, "Present on External Display"), /*#__PURE__*/React.createElement("div", {
+    className: "text-[10px] text-slate-900/85 font-semibold leading-snug mt-0.5"
+  }, "Opens Audience Stage for projector / 2nd monitor while you control from here."))), /*#__PURE__*/React.createElement("div", {
+    className: "pt-2 border-t border-sdoBlue/60 space-y-1.5"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "px-2 text-[10px] font-black uppercase tracking-wider text-sky-300 flex items-center justify-between"
+  }, /*#__PURE__*/React.createElement("span", null, "Show Winners Board"), /*#__PURE__*/React.createElement("span", {
+    className: "text-sdoGoldBright"
+  }, winners.length, " Total")), /*#__PURE__*/React.createElement("select", {
+    value: presentWinnersCat,
+    onChange: e => setPresentWinnersCat(e.target.value),
+    className: "w-full bg-[#040e27] border border-sdoBlue/70 rounded-xl px-2.5 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-sdoGold"
+  }, /*#__PURE__*/React.createElement("option", {
+    value: "all",
+    className: "bg-[#040e27] text-white"
+  }, "All Categories (", winners.length, ")"), categories.map(cat => {
+    const cnt = winners.filter(w => w.categoryId === cat.id).length;
+    return /*#__PURE__*/React.createElement("option", {
+      key: cat.id,
+      value: cat.id,
+      className: "bg-[#040e27] text-white"
+    }, cat.name, " (", cnt, ")");
+  })), /*#__PURE__*/React.createElement("button", {
+    onClick: handlePresentWinners,
+    disabled: isSpinning || (presentWinnersCat === 'all' ? winners.length === 0 : !winners.some(w => w.categoryId === presentWinnersCat)),
+    className: "w-full py-2 px-3 rounded-xl bg-sdoBlue hover:bg-blue-700 border border-sdoGold/55 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition-all disabled:opacity-40 cursor-pointer"
+  }, /*#__PURE__*/React.createElement(FaIcon, {
+    className: "fas fa-trophy text-sdoGoldBright"
+  }), /*#__PURE__*/React.createElement("span", null, "Show Winners Now"))), isExternalStageOpen && /*#__PURE__*/React.createElement("button", {
+    onClick: handleCloseExternalStage,
+    className: "w-full text-center px-3 py-2 rounded-xl bg-sdoRed/25 hover:bg-sdoRed border border-sdoRed/60 text-red-100 hover:text-white text-xs font-extrabold transition-all cursor-pointer"
+  }, "Close External Display Window")))), /*#__PURE__*/React.createElement("button", {
     onClick: () => setIsMuted(m => !m),
     title: isMuted ? 'Unmute Audio' : 'Mute Audio',
     className: `px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${isMuted ? 'bg-sdoRed/25 border-sdoRed/70 text-red-200' : 'bg-sdoNavy/90 border-blue-400/35 text-sdoGoldBright hover:border-sdoGold'}`
@@ -2859,7 +3427,7 @@ function App() {
     className: "relative z-10 flex-1 min-h-0 w-full flex flex-col lg:flex-row gap-3 p-3 sm:p-4 overflow-y-auto lg:overflow-hidden"
   }, /*#__PURE__*/React.createElement("section", {
     className: "shrink-0 lg:shrink lg:flex-1 min-w-0 lg:min-h-0 flex flex-col gap-3 lg:overflow-hidden"
-  }, /*#__PURE__*/React.createElement("div", {
+  }, !isSlideShow && /*#__PURE__*/React.createElement("div", {
     className: "shrink-0 rounded-2xl bg-sdoNavy/90 backdrop-blur-md border border-sdoBlue/70 px-3 sm:px-4 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 shadow-sdo-blue"
   }, /*#__PURE__*/React.createElement("div", {
     className: "flex-1 min-w-[180px]"
@@ -3010,7 +3578,7 @@ function App() {
     className: `w-full sm:w-auto min-w-[260px] sm:min-w-[340px] px-8 py-3.5 rounded-2xl font-black uppercase tracking-wider text-base sm:text-lg flex items-center justify-center gap-3 transition-all ${isSpinning || activePool.length < reelCount ? 'bg-sdoNavy/80 text-blue-300/40 border border-sdoBlue/40 cursor-not-allowed' : 'bg-gradient-to-b from-sdoGoldBright via-sdoGold to-amber-500 text-slate-950 border-2 border-yellow-100 shadow-sdo-gold hover:brightness-110 active:scale-[0.98] cursor-pointer'}`
   }, /*#__PURE__*/React.createElement(FaIcon, {
     className: `fas ${isSpinning ? 'fa-spinner fa-spin' : 'fa-play'}`
-  }), /*#__PURE__*/React.createElement("span", null, isSpinning ? 'Drawing Official Lucky Pick...' : 'Spin Reel Now')))), showRightPanel && /*#__PURE__*/React.createElement("aside", {
+  }), /*#__PURE__*/React.createElement("span", null, isSpinning ? 'Drawing Official Lucky Pick...' : 'Spin Reel Now')))), showRightPanel && !isSlideShow && /*#__PURE__*/React.createElement("aside", {
     className: "w-full lg:w-[370px] xl:w-[400px] shrink-0 h-[420px] lg:h-full min-h-0 rounded-2xl bg-sdoNavy/95 backdrop-blur-md border border-sdoBlue/70 shadow-sdo-blue flex flex-col p-3 overflow-hidden"
   }, /*#__PURE__*/React.createElement("div", {
     className: "shrink-0 flex items-center gap-1.5 mb-2.5"
@@ -3217,21 +3785,43 @@ function App() {
     disabled: isSpinning,
     className: "w-full py-1.5 rounded-lg bg-sdoGold hover:bg-sdoGoldBright text-slate-950 text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-40"
   }, "+ Add to ", isConsolidatedView ? uploadTargetGroup || 'General List' : activeGroup)), /*#__PURE__*/React.createElement("div", {
-    className: "shrink-0 relative mb-2"
+    className: "shrink-0 flex items-center gap-1.5 mb-2"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "relative flex-1 min-w-0"
   }, /*#__PURE__*/React.createElement(FaIcon, {
     className: "fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-blue-300/60"
   }), /*#__PURE__*/React.createElement("input", {
     type: "text",
     value: searchQuery,
     onChange: e => setSearchQuery(e.target.value),
-    placeholder: `Search ${activePool.length.toLocaleString()} participants...`,
+    placeholder: `Search ${activePool.length.toLocaleString()}...`,
     className: "w-full bg-[#040e27] border border-sdoBlue/65 rounded-lg pl-8 pr-7 py-1.5 text-xs text-white placeholder-blue-300/50 focus:outline-none focus:border-sdoGold"
   }), searchQuery && /*#__PURE__*/React.createElement("button", {
     onClick: () => setSearchQuery(''),
     className: "absolute right-2 top-1/2 -translate-y-1/2 text-blue-300 hover:text-white text-xs cursor-pointer"
   }, /*#__PURE__*/React.createElement(FaIcon, {
     className: "fas fa-times"
-  }))), /*#__PURE__*/React.createElement("div", {
+  }))), /*#__PURE__*/React.createElement("select", {
+    value: poolSort,
+    onChange: e => setPoolSort(e.target.value),
+    title: "Sort displayed Pool list (does not affect random reels)",
+    className: "shrink-0 bg-[#040e27] border border-sdoBlue/65 rounded-lg px-2 py-1.5 text-[11px] font-bold text-sdoGoldBright focus:outline-none focus:border-sdoGold cursor-pointer"
+  }, /*#__PURE__*/React.createElement("option", {
+    value: "default",
+    className: "bg-[#040e27] text-white"
+  }, "Order: Default"), /*#__PURE__*/React.createElement("option", {
+    value: "name-asc",
+    className: "bg-[#040e27] text-white"
+  }, "Name: A\u2013Z"), /*#__PURE__*/React.createElement("option", {
+    value: "name-desc",
+    className: "bg-[#040e27] text-white"
+  }, "Name: Z\u2013A"), /*#__PURE__*/React.createElement("option", {
+    value: "school-asc",
+    className: "bg-[#040e27] text-white"
+  }, "School: A\u2013Z"), /*#__PURE__*/React.createElement("option", {
+    value: "position-asc",
+    className: "bg-[#040e27] text-white"
+  }, "Position: A\u2013Z"))), /*#__PURE__*/React.createElement("div", {
     onScroll: handlePoolScroll,
     className: "flex-1 min-h-0 overflow-y-auto pr-1 space-y-1.5"
   }, visiblePoolSlice.length === 0 ? /*#__PURE__*/React.createElement("div", {
@@ -3428,7 +4018,7 @@ function App() {
     className: "text-xs font-extrabold uppercase tracking-wider text-sdoGoldBright"
   }, "Intense Mode Custom Audio (Uploaded Once)"), /*#__PURE__*/React.createElement("p", {
     className: "text-[11px] text-blue-200/75 mt-0.5"
-  }, "Reels automatically synchronize to halt ", /*#__PURE__*/React.createElement("strong", null, "2 seconds before"), " your Spin MP3 ends. Falls back to Normal audio if none is uploaded.")), /*#__PURE__*/React.createElement("div", {
+  }, "Built-in Intense Mode automatically runs a longer suspense drumroll (+3.5s, min 8.5s) & grand fanfare. If you upload a custom Spin MP3, reels halt ", /*#__PURE__*/React.createElement("strong", null, "2 seconds before"), " it ends.")), /*#__PURE__*/React.createElement("div", {
     className: "flex items-center justify-between gap-2 bg-sdoNavy/90 rounded-lg p-2.5 border border-sdoBlue/50"
   }, /*#__PURE__*/React.createElement("div", {
     className: "min-w-0"
@@ -3578,8 +4168,9 @@ function App() {
     className: `fas ${toast.tone === 'error' ? 'fa-exclamation-circle' : toast.tone === 'success' ? 'fa-check-circle' : 'fa-info-circle'}`
   }), /*#__PURE__*/React.createElement("span", null, toast.message)));
 }
+const IS_STAGE_WINDOW = new URLSearchParams(window.location.search).get('stage') === '1';
 const root = ReactDOM.createRoot(document.getElementById('root'));
-root.render(/*#__PURE__*/React.createElement(ErrorBoundary, null, /*#__PURE__*/React.createElement(App, null)));
+root.render(/*#__PURE__*/React.createElement(ErrorBoundary, null, IS_STAGE_WINDOW ? /*#__PURE__*/React.createElement(ExternalStageApp, null) : /*#__PURE__*/React.createElement(App, null)));
     </script>
 </body>
 </html>
