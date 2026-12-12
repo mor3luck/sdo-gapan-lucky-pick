@@ -56,7 +56,6 @@ It replaces fragile spreadsheets, internet-dependent raffle websites, and manual
 | **3,000+ Participant Performance** | Windowed infinite-scroll pool list + lightweight 52-item virtual reel strips keep animations at a smooth 60 FPS even with thousands of entries. |
 | **Audio Engine** | Built-in Web Audio API accelerating snare drumroll and brass/applause fanfare with instant Mute/Reset cutoff, plus support for custom **Intense Spin MP3** (reels halt 2 seconds before track end) and **Intense Win MP3**. |
 | **Persistent Local Storage** | Participant pools, winners log, categories, and settings persist automatically in `localStorage`; custom MP3s, background images, and optional logo overrides persist in `IndexedDB`. |
-| **Official SDO Gapan City Theme** | Ceremonial **Royal Blue (`#0038A8`)**, **Deep Navy (`#07173E`)**, **Laurel Gold (`#F5B700`)**, **Torch Crimson (`#CE1126`)**, and **Heritage Emerald (`#15803D`)** with the embedded official division seal. |
 | **Crash Protection** | Wrapped in a React Error Boundary so an unexpected display error never wipes saved event data. |
 
 ---
