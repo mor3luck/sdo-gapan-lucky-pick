@@ -1,4 +1,4 @@
-# SDO Gapan City — ASCEND Official Grand Lucky Pick
+# SDO Gapan City - ASCEND Official Grand Lucky Pick
 
 > **Official, 100%-Offline Grand Lucky Pick Web Application** built for the **Schools Division of Gapan City (Department of Education — Region III)** **ASCEND** Celebration.
 
