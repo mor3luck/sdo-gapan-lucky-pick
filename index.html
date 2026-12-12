@@ -1285,63 +1285,65 @@ class AudioManager {
     this.stopCustomSpin();
     this.stopSynthNodes();
   }
-  playSnare(time, volume) {
+  playSnare(time, volume, isRightHand = false) {
     if (this.isMuted || !this.ctx || !this.masterGain) return;
+    // Classic acoustic snare hit: crisp snare-wire rattle (unpitched filtered noise) + subtle stick attack
+    const hitLen = 0.062;
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.snareNoiseBuffer;
-    const noiseFilter = this.ctx.createBiquadFilter();
-    noiseFilter.type = 'highpass';
-    noiseFilter.frequency.value = 1150;
-    const noiseEnv = this.ctx.createGain();
-    noiseEnv.gain.setValueAtTime(volume, time);
-    noiseEnv.gain.exponentialRampToValueAtTime(0.008, time + 0.085);
-    noise.connect(noiseFilter).connect(noiseEnv).connect(this.masterGain);
+
+    // Snare-wire body (bandpass gives natural acoustic snare tone without any musical pitch)
+    const snareBody = this.ctx.createBiquadFilter();
+    snareBody.type = 'bandpass';
+    snareBody.frequency.value = (isRightHand ? 1950 : 1780) + (Math.random() * 140 - 70);
+    snareBody.Q.value = 0.75;
+
+    // Crisp high-frequency wire sizzle
+    const wireFizz = this.ctx.createBiquadFilter();
+    wireFizz.type = 'highpass';
+    wireFizz.frequency.value = 1400;
+    const env = this.ctx.createGain();
+    const peak = Math.max(0.02, Math.min(1.0, volume * (isRightHand ? 1.0 : 0.88)));
+    env.gain.setValueAtTime(0.001, time);
+    env.gain.linearRampToValueAtTime(peak, time + 0.0025);
+    env.gain.exponentialRampToValueAtTime(0.006, time + hitLen);
+    noise.connect(snareBody).connect(wireFizz).connect(env).connect(this.masterGain);
     noise.start(time);
-    noise.stop(time + 0.085);
+    noise.stop(time + hitLen + 0.005);
     this.activeNodes.push(noise);
-    const osc = this.ctx.createOscillator();
-    osc.type = 'triangle';
-    const oscEnv = this.ctx.createGain();
-    osc.frequency.setValueAtTime(175, time);
-    osc.frequency.exponentialRampToValueAtTime(55, time + 0.085);
-    oscEnv.gain.setValueAtTime(volume * 0.65, time);
-    oscEnv.gain.exponentialRampToValueAtTime(0.008, time + 0.085);
-    osc.connect(oscEnv).connect(this.masterGain);
-    osc.start(time);
-    osc.stop(time + 0.085);
-    this.activeNodes.push(osc);
-  }
-  playTimpani(time, volume) {
-    if (this.isMuted || !this.ctx || !this.masterGain) return;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(98, time);
-    osc.frequency.exponentialRampToValueAtTime(44, time + 0.24);
-    gain.gain.setValueAtTime(volume, time);
-    gain.gain.exponentialRampToValueAtTime(0.008, time + 0.26);
-    osc.connect(gain).connect(this.masterGain);
-    osc.start(time);
-    osc.stop(time + 0.27);
-    this.activeNodes.push(osc);
+
+    // Ultra-short unpitched wooden stick tap (20ms) — adds realistic snare punch with ZERO audible pitch
+    const tap = this.ctx.createBufferSource();
+    tap.buffer = this.snareNoiseBuffer;
+    const tapFilter = this.ctx.createBiquadFilter();
+    tapFilter.type = 'bandpass';
+    tapFilter.frequency.value = 420;
+    tapFilter.Q.value = 1.1;
+    const tapEnv = this.ctx.createGain();
+    tapEnv.gain.setValueAtTime(peak * 0.42, time);
+    tapEnv.gain.exponentialRampToValueAtTime(0.005, time + 0.02);
+    tap.connect(tapFilter).connect(tapEnv).connect(this.masterGain);
+    tap.start(time);
+    tap.stop(time + 0.024);
+    this.activeNodes.push(tap);
   }
   playCymbalHit(time, volume) {
     if (this.isMuted || !this.ctx || !this.masterGain) return;
-    const dur = 0.65;
+    const dur = 0.95;
     const bufferSize = Math.floor(this.ctx.sampleRate * dur);
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.8);
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.55);
     }
     const noise = this.ctx.createBufferSource();
     noise.buffer = buffer;
     const hp = this.ctx.createBiquadFilter();
     hp.type = 'highpass';
-    hp.frequency.value = 3400;
+    hp.frequency.value = 3600;
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(volume, time);
-    gain.gain.exponentialRampToValueAtTime(0.006, time + dur);
+    gain.gain.exponentialRampToValueAtTime(0.005, time + dur);
     noise.connect(hp).connect(gain).connect(this.masterGain);
     noise.start(time);
     noise.stop(time + dur);
@@ -1357,44 +1359,41 @@ class AudioManager {
       const startTime = this.ctx.currentTime;
       const endTime = startTime + safeDuration;
       let currentTime = startTime;
+      let stroke = 0;
       if (isIntense) {
-        // Dramatic, longer ceremonial drumroll: tight accelerating snare roll + deep timpani pulse + final climax hit
-        let interval = 0.24;
-        const minInterval = 0.021;
-        let volume = 0.12;
-        while (currentTime < endTime) {
-          this.playSnare(currentTime, volume);
-          const progress = Math.min(1, (currentTime - startTime) / safeDuration);
-          interval = 0.24 - 0.219 * Math.pow(progress, 1.75);
-          if (interval < minInterval) interval = minInterval;
-          volume = 0.12 + 0.82 * Math.pow(progress, 1.15);
-          currentTime += interval;
-        }
-        // Underlying ceremonial timpani heartbeat building tension
-        let bassTime = startTime;
-        while (bassTime < endTime - 0.15) {
-          const bp = Math.min(1, (bassTime - startTime) / safeDuration);
-          this.playTimpani(bassTime, 0.26 + 0.34 * bp);
-          bassTime += Math.max(0.16, 0.58 - 0.42 * bp);
-        }
-        // Crisp snare + cymbal accent right as the reels lock
-        this.playSnare(endTime, 0.95);
-        this.playTimpani(endTime, 0.65);
-        this.playCymbalHit(endTime, 0.34);
-      } else {
-        // Normal mode: clean upbeat accelerating snare drumroll
-        let interval = 0.2;
+        // Classic Intense Acoustic Snare Drumroll:
+        // Longer, suspenseful slow-building roll swelling from soft to full-stage crescendo + crash climax
+        let interval = 0.115;
         const minInterval = 0.028;
-        let volume = 0.1;
         while (currentTime < endTime) {
-          this.playSnare(currentTime, volume);
           const progress = Math.min(1, (currentTime - startTime) / safeDuration);
-          interval = 0.2 - 0.172 * Math.pow(progress, 2);
+          const volume = 0.09 + 0.86 * Math.pow(progress, 1.35);
+          this.playSnare(currentTime, volume, stroke % 2 === 0);
+          interval = 0.115 - 0.087 * Math.pow(progress, 1.4);
           if (interval < minInterval) interval = minInterval;
-          volume = 0.1 + 0.68 * progress;
-          currentTime += interval;
+          const jitter = Math.random() * 0.005 - 0.0025;
+          currentTime += Math.max(0.024, interval + jitter);
+          stroke++;
         }
-        this.playSnare(endTime, 0.78);
+        this.playSnare(endTime, 1.0, true);
+        this.playCymbalHit(endTime, 0.42);
+      } else {
+        // Classic Normal Acoustic Snare Drumroll:
+        // Crisp, classic snare roll over the configured Normal duration + clean snare/cymbal finish
+        let interval = 0.085;
+        const minInterval = 0.036;
+        while (currentTime < endTime) {
+          const progress = Math.min(1, (currentTime - startTime) / safeDuration);
+          const volume = 0.14 + 0.64 * progress;
+          this.playSnare(currentTime, volume, stroke % 2 === 0);
+          interval = 0.085 - 0.049 * Math.pow(progress, 1.5);
+          if (interval < minInterval) interval = minInterval;
+          const jitter = Math.random() * 0.004 - 0.002;
+          currentTime += Math.max(0.032, interval + jitter);
+          stroke++;
+        }
+        this.playSnare(endTime, 0.85, true);
+        this.playCymbalHit(endTime, 0.24);
       }
     } catch (err) {
       console.warn('Drumroll synthesis skipped:', err);
@@ -1410,18 +1409,18 @@ class AudioManager {
       this.ensureContext();
       const now = this.ctx.currentTime;
 
-      // Celebratory brass/chord fanfare (richer multi-octave grand fanfare for Intense mode)
-      const notes = isIntense ? [261.63, 392.00, 523.25, 659.25, 783.99, 1046.50] : [523.25, 659.25, 783.99, 1046.50];
-      const decaySec = isIntense ? 2.85 : 2.0;
+      // Celebratory warm chord fanfare (richer & longer for Intense mode)
+      const notes = isIntense ? [392.00, 523.25, 659.25, 783.99, 1046.50] : [523.25, 659.25, 783.99, 1046.50];
+      const decaySec = isIntense ? 2.7 : 1.9;
       notes.forEach((freq, idx) => {
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
-        osc.type = isIntense && idx < 2 ? 'sawtooth' : 'triangle';
+        osc.type = 'triangle';
         osc.frequency.value = freq;
-        const noteStart = now + idx * (isIntense ? 0.055 : 0.04);
-        const peakVol = isIntense ? idx < 2 ? 0.14 : 0.24 : 0.22;
+        const noteStart = now + idx * (isIntense ? 0.05 : 0.04);
+        const peakVol = isIntense ? 0.22 : 0.2;
         gain.gain.setValueAtTime(0, now);
-        gain.gain.linearRampToValueAtTime(peakVol, noteStart + 0.06);
+        gain.gain.linearRampToValueAtTime(peakVol, noteStart + 0.05);
         gain.gain.exponentialRampToValueAtTime(0.008, now + decaySec);
         osc.connect(gain).connect(this.masterGain);
         osc.start(noteStart);
@@ -1429,7 +1428,7 @@ class AudioManager {
         this.activeNodes.push(osc);
       });
       if (isIntense) {
-        this.playCymbalHit(now + 0.12, 0.36);
+        this.playCymbalHit(now + 0.08, 0.34);
       }
 
       // Synthesized applause shimmer
@@ -2707,8 +2706,8 @@ function App() {
       effectiveDurationSec = Math.max(1.5, safeCustomDur - 2);
       audioSystem.playCustomSpin(customSpinAudio.dataUrl);
     } else if (isIntense) {
-      // Built-in Intense Mode: automatically runs longer (+3.5s, min 8.5s) with grand suspense drumroll!
-      effectiveDurationSec = Math.max(8.5, baseDurationSec + 3.5);
+      // Built-in Intense Mode: runs 2x longer (min 10s) with a classic long acoustic snare drumroll!
+      effectiveDurationSec = Math.max(10, baseDurationSec * 2);
       audioSystem.playDrumroll(effectiveDurationSec, 'intense');
     } else {
       audioSystem.playDrumroll(effectiveDurationSec, 'normal');
@@ -4018,7 +4017,7 @@ function App() {
     className: "text-xs font-extrabold uppercase tracking-wider text-sdoGoldBright"
   }, "Intense Mode Custom Audio (Uploaded Once)"), /*#__PURE__*/React.createElement("p", {
     className: "text-[11px] text-blue-200/75 mt-0.5"
-  }, "Built-in Intense Mode automatically runs a longer suspense drumroll (+3.5s, min 8.5s) & grand fanfare. If you upload a custom Spin MP3, reels halt ", /*#__PURE__*/React.createElement("strong", null, "2 seconds before"), " it ends.")), /*#__PURE__*/React.createElement("div", {
+  }, "Built-in Intense Mode runs a classic acoustic snare drumroll that is ", /*#__PURE__*/React.createElement("strong", null, "2x longer (min 10s)"), " with a dramatic crescendo & crash finish. If you upload a custom Spin MP3, reels halt ", /*#__PURE__*/React.createElement("strong", null, "2 seconds before"), " it ends.")), /*#__PURE__*/React.createElement("div", {
     className: "flex items-center justify-between gap-2 bg-sdoNavy/90 rounded-lg p-2.5 border border-sdoBlue/50"
   }, /*#__PURE__*/React.createElement("div", {
     className: "min-w-0"
