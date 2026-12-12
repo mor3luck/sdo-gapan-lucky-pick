@@ -2,6 +2,10 @@
 
 > **Official, 100%-Offline Grand Lucky Pick Web Application** built for the **Schools Division of Gapan City (Department of Education — Region III)** **ASCEND** Celebration.
 
+### Live Demo
+**Open directly in your browser (no download required):**  
+https://mor3luck.github.io/sdo-gapan-lucky-pick/
+
 ---
 
 ## What This Web App Is For
